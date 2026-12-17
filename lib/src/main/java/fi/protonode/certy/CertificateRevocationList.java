@@ -183,7 +183,7 @@ public class CertificateRevocationList {
 
         X509CRLHolder crlHolder;
         try {
-            ContentSigner signer = Credential.contentSigner(issuer.keyPair);
+            ContentSigner signer = Credential.contentSigner(issuer.keyPair, null);
             crlHolder = crlBuilder.build(signer);
         } catch (OperatorCreationException e) {
             throw new CertificateException("failed to create content signer", e);

@@ -32,6 +32,7 @@ import java.security.cert.Certificate;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.security.interfaces.ECPublicKey;
+import java.security.interfaces.RSAPublicKey;
 import java.security.spec.EllipticCurve;
 import java.time.Duration;
 import java.time.temporal.ChronoUnit;
@@ -162,6 +163,7 @@ public class Credential {
     private Boolean isCa;
     protected BigInteger serial;
     private String crlDistributionPointUri;
+    private String signatureAlgorithm;
 
     // Generated attributes.
     protected KeyPair keyPair;
@@ -358,6 +360,19 @@ public class Credential {
     }
 
     /**
+     * Defines the signature algorithm used by the issuer to sign the certificate.<p>
+     * Default value depends on the issuer key: the hash is chosen to be at least as strong as the key.
+     * Example: {@code "SHA384withRSA"}.
+     *
+     * @param val Signature algorithm name.
+     * @return The Credential itself.
+     */
+    public Credential signatureAlgorithm(String val) {
+        this.signatureAlgorithm = val;
+        return this;
+    }
+
+    /**
      * (Re)generate certificate and private key with currently set values.
      *
      * @return The Credential itself.
@@ -409,10 +424,10 @@ public class Credential {
 
             if (issuer == null) {
                 effectiveIssuer = subject;
-                signer = contentSigner(keyPair);
+                signer = contentSigner(keyPair, signatureAlgorithm);
             } else {
                 effectiveIssuer = issuer.subject;
-                signer = contentSigner(issuer.keyPair);
+                signer = contentSigner(issuer.keyPair, signatureAlgorithm);
             }
 
             JcaX509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(
@@ -711,6 +726,13 @@ public class Credential {
                         throw new IllegalArgumentException("unknown elliptic curve: " + curve);
                 }
             case "RSA":
+                // Use hash that is at least as strong as the key (NIST SP 800-57).
+                int bits = ((RSAPublicKey) pub).getModulus().bitLength();
+                if (bits >= 15360) {
+                    return "SHA512WithRSAEncryption";
+                } else if (bits >= 7680) {
+                    return "SHA384WithRSAEncryption";
+                }
                 return "SHA256WithRSAEncryption";
             case "EdDSA":
                 return "Ed25519";
@@ -724,8 +746,12 @@ public class Credential {
     }
 
     // Returns content signer for signing certificates and CRLs with given key pair.
-    static ContentSigner contentSigner(KeyPair signingKeyPair) throws OperatorCreationException {
-        JcaContentSignerBuilder builder = new JcaContentSignerBuilder(signatureAlgorithm(signingKeyPair.getPublic()));
+    // If algorithm is null, the preferred signature algorithm for the key is used.
+    static ContentSigner contentSigner(KeyPair signingKeyPair, String algorithm) throws OperatorCreationException {
+        if (algorithm == null) {
+            algorithm = signatureAlgorithm(signingKeyPair.getPublic());
+        }
+        JcaContentSignerBuilder builder = new JcaContentSignerBuilder(algorithm);
         if (isMlDsa(signingKeyPair.getPublic())) {
             builder.setProvider(BC_PROVIDER);
         }

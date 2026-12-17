@@ -55,6 +55,7 @@ import java.security.interfaces.RSAPublicKey;
 import java.security.spec.ECParameterSpec;
 import java.security.spec.InvalidKeySpecException;
 import java.security.spec.PKCS8EncodedKeySpec;
+import java.security.spec.RSAPublicKeySpec;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -505,6 +506,43 @@ class TestCredentialJdk8 {
             expectPemBlock(parser, "CN=sub-ca");
             assertNull(parser.readPemObject());
         }
+    }
+
+    @Test
+    void testSignatureAlgorithm() throws Exception {
+        // Default for RSA keys follows key strength.
+        Credential ca = new Credential().subject("CN=ca").keyType(KeyType.RSA).keySize(3072);
+        assertEquals("SHA256WITHRSA", ca.getX509Certificate().getSigAlgName());
+
+        // Explicitly set signature algorithm, e.g. CNSA 1.0 requires SHA-384 with RSA 3072.
+        ca.signatureAlgorithm("SHA384withRSA").generate();
+        assertEquals("SHA384WITHRSA", ca.getX509Certificate().getSigAlgName());
+        ca.getX509Certificate().verify(ca.getX509Certificate().getPublicKey());
+
+        Credential endEntity = new Credential().subject("CN=end-entity").issuer(ca).signatureAlgorithm("SHA512withRSA");
+        assertEquals("SHA512WITHRSA", endEntity.getX509Certificate().getSigAlgName());
+        endEntity.getX509Certificate().verify(ca.getX509Certificate().getPublicKey());
+
+        // Unknown algorithm, or algorithm that does not match the key.
+        Credential invalid1 = new Credential().subject("CN=joe").signatureAlgorithm("not-an-algorithm");
+        assertThrows(IllegalArgumentException.class, () -> invalid1.getX509Certificate());
+        Credential invalid2 = new Credential().subject("CN=joe").signatureAlgorithm("SHA384withRSA");
+        assertThrows(CertificateException.class, () -> invalid2.getX509Certificate());
+    }
+
+    @Test
+    void testDefaultRsaSignatureAlgorithm() throws Exception {
+        // Fake public keys are enough to check the choice, since generating large RSA keys is slow.
+        KeyFactory kf = KeyFactory.getInstance("RSA");
+        BigInteger e = BigInteger.valueOf(65537);
+        assertEquals("SHA256WithRSAEncryption", Credential.signatureAlgorithm(
+                kf.generatePublic(new RSAPublicKeySpec(BigInteger.ONE.shiftLeft(4095), e))));
+        assertEquals("SHA256WithRSAEncryption", Credential.signatureAlgorithm(
+                kf.generatePublic(new RSAPublicKeySpec(BigInteger.ONE.shiftLeft(7678), e))));
+        assertEquals("SHA384WithRSAEncryption", Credential.signatureAlgorithm(
+                kf.generatePublic(new RSAPublicKeySpec(BigInteger.ONE.shiftLeft(7679), e))));
+        assertEquals("SHA512WithRSAEncryption", Credential.signatureAlgorithm(
+                kf.generatePublic(new RSAPublicKeySpec(BigInteger.ONE.shiftLeft(15359), e))));
     }
 
     @Test
