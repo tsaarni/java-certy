@@ -177,7 +177,8 @@ public class CertificateRevocationList {
                         "revoked certificates added from several issuers, or certificate does not match explicitly set Issuer");
             }
 
-            crlBuilder.addCRLEntry(credential.serial, effectiveRevocationTime, 0, effectiveExpiry);
+            crlBuilder.addCRLEntry(credential.getX509Certificate().getSerialNumber(), effectiveRevocationTime, 0,
+                    effectiveExpiry);
         }
 
         X509CRLHolder crlHolder;

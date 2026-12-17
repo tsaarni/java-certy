@@ -384,6 +384,34 @@ class TestCredentialJdk8 {
     }
 
     @Test
+    void testRegenerateWithChangedValues() throws Exception {
+        // Defaults are chosen again when values are changed after generate().
+        Credential cred = new Credential().subject("CN=joe");
+        cred.generate();
+        expectKey(cred.getX509Certificate(), "EC", 256);
+
+        cred.keyType(KeyType.RSA).generate();
+        expectKey(cred.getX509Certificate(), "RSA", 2048);
+
+        cred.keyType(KeyType.ML_DSA_87).generate();
+        assertEquals("ML-DSA-87", cred.getX509Certificate().getPublicKey().getAlgorithm());
+
+        // Self-signed certificate is CA by default, but certificate with issuer is not.
+        Credential ca = new Credential().subject("CN=ca");
+        Credential endEntity = new Credential().subject("CN=end-entity");
+        assertEquals(Integer.MAX_VALUE, endEntity.getX509Certificate().getBasicConstraints()); // CA:true
+        endEntity.issuer(ca).generate();
+        assertEquals(-1, endEntity.getX509Certificate().getBasicConstraints()); // CA:false
+        assertArrayEquals(new boolean[] { true, false, true, false, true, false, false, false, false },
+                endEntity.getX509Certificate().getKeyUsage());
+
+        // Default key usages follow the key type.
+        endEntity.keyType(KeyType.ML_DSA_87).generate();
+        assertArrayEquals(new boolean[] { true, false, false, false, false, false, false, false, false },
+                endEntity.getX509Certificate().getKeyUsage());
+    }
+
+    @Test
     void testSerialNumber() throws Exception {
         BigInteger serial = BigInteger.valueOf(1234);
         X509Certificate cert = new Credential().subject("CN=joe").serial(serial).getX509Certificate();

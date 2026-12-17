@@ -373,9 +373,18 @@ public class Credential {
                 issuer.ensureGenerated();
             }
 
-            setDefaults();
+            // Use values set by the user, or defaults for values that are not set.
+            // Defaults are not stored, so they are chosen again if values are changed and generate() is called again.
+            KeyType effectiveKeyType = (keyType != null) ? keyType : KeyType.EC;
+            int effectiveKeySize = (keySize != 0) ? keySize : defaultKeySize(effectiveKeyType);
+            boolean effectiveIsCa = (isCa != null) ? isCa : (issuer == null);
+            List<KeyUsage> effectiveKeyUsages = !keyUsages.isEmpty() ? keyUsages
+                    : defaultKeyUsages(effectiveKeyType, effectiveIsCa);
+            BigInteger effectiveSerial = (serial != null) ? serial
+                    : BigInteger.valueOf(Instant.now().toEpochMilli()); // Current time in milliseconds.
+            Duration effectiveExpires = (expires != null) ? expires : Duration.of(365, ChronoUnit.DAYS);
 
-            keyPair = newKeyPair(keyType, keySize);
+            keyPair = newKeyPair(effectiveKeyType, effectiveKeySize);
 
             // Calculate the validity dates according to given values and current time.
             Date effectiveNotBefore;
@@ -389,7 +398,7 @@ public class Credential {
             if (notAfter != null) {
                 effectiveNotAfter = notAfter;
             } else {
-                effectiveNotAfter = Date.from(effectiveNotBefore.toInstant().plus(expires));
+                effectiveNotAfter = Date.from(effectiveNotBefore.toInstant().plus(effectiveExpires));
             }
 
             // In theory subject could be empty but did not find a way to allow empty X500Name in Bouncy Castle.
@@ -410,7 +419,7 @@ public class Credential {
 
             JcaX509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(
                     effectiveIssuer,
-                    serial,
+                    effectiveSerial,
                     effectiveNotBefore,
                     effectiveNotAfter,
                     subject,
@@ -418,13 +427,13 @@ public class Credential {
 
             JcaX509ExtensionUtils utils = new JcaX509ExtensionUtils();
             PublicKey akiKey = (issuer != null) ? issuer.keyPair.getPublic() : keyPair.getPublic();
-            builder.addExtension(Extension.basicConstraints, true, new BasicConstraints(isCa))
+            builder.addExtension(Extension.basicConstraints, true, new BasicConstraints(effectiveIsCa))
                     .addExtension(Extension.subjectKeyIdentifier, false,
                             utils.createSubjectKeyIdentifier(keyPair.getPublic()))
                     .addExtension(Extension.authorityKeyIdentifier, false,
                             utils.createAuthorityKeyIdentifier(akiKey))
                     .addExtension(Extension.keyUsage, true, new org.bouncycastle.asn1.x509.KeyUsage(
-                            keyUsages.stream().collect(Collectors.summingInt(KeyUsage::getValue))));
+                            effectiveKeyUsages.stream().collect(Collectors.summingInt(KeyUsage::getValue))));
 
             if (subjectAltNames != null) {
                 // If subject could be null, subjectAltName would be set critical.
@@ -636,48 +645,32 @@ public class Credential {
         }
     }
 
-    // Fill in defaults for attributes that caller has not set.
-    private void setDefaults() {
-        if (keyType == null) {
-            keyType = KeyType.EC;
+    // Returns default key size for given key type.
+    private static int defaultKeySize(KeyType keyType) {
+        switch (keyType) {
+            case EC:
+                return 256;
+            case RSA:
+                return 2048;
+            case ED25519:
+                return 255;
+            default:
+                return 0; // Key size is not used.
         }
+    }
 
-        if (keySize == 0) {
-            if (keyType == KeyType.EC) {
-                keySize = 256;
-            } else if (keyType == KeyType.RSA) {
-                keySize = 2048;
-            } else if (keyType == KeyType.ED25519) {
-                keySize = 255;
-            }
-        }
-
-        if (expires == null && notAfter == null) {
-            expires = Duration.of(365, ChronoUnit.DAYS);
-        }
-
-        if (isCa == null) {
-            boolean noExplicitIssuer = (issuer == null);
-            isCa = noExplicitIssuer;
-        }
-
-        if (keyUsages.isEmpty()) {
-            if (Boolean.TRUE.equals(isCa)) {
-                keyUsages = Arrays.asList(KeyUsage.KEY_CERT_SIGN, KeyUsage.CRL_SIGN);
-            } else if (keyType == KeyType.EC) {
-                // https://github.com/openjdk/jdk/blob/0530f4e517be5d5b3ff10be8a0764e564f068c06/src/java.base/share/classes/sun/security/ssl/X509KeyManagerImpl.java#L604-L618
-                keyUsages = Arrays.asList(KeyUsage.KEY_ENCIPHERMENT, KeyUsage.DIGITAL_SIGNATURE,
-                        KeyUsage.KEY_AGREEMENT);
-            } else if (keyType == KeyType.ED25519 || isMlDsa(keyType)) {
-                // Ed25519 and ML-DSA are signature-only algorithms.
-                keyUsages = Arrays.asList(KeyUsage.DIGITAL_SIGNATURE);
-            } else {
-                keyUsages = Arrays.asList(KeyUsage.KEY_ENCIPHERMENT, KeyUsage.DIGITAL_SIGNATURE);
-            }
-        }
-
-        if (serial == null) {
-           serial = BigInteger.valueOf(Instant.now().toEpochMilli()); // Current time in milliseconds.
+    // Returns default key usages for given key type.
+    private static List<KeyUsage> defaultKeyUsages(KeyType keyType, boolean isCa) {
+        if (isCa) {
+            return Arrays.asList(KeyUsage.KEY_CERT_SIGN, KeyUsage.CRL_SIGN);
+        } else if (keyType == KeyType.EC) {
+            // https://github.com/openjdk/jdk/blob/0530f4e517be5d5b3ff10be8a0764e564f068c06/src/java.base/share/classes/sun/security/ssl/X509KeyManagerImpl.java#L604-L618
+            return Arrays.asList(KeyUsage.KEY_ENCIPHERMENT, KeyUsage.DIGITAL_SIGNATURE, KeyUsage.KEY_AGREEMENT);
+        } else if (keyType == KeyType.ED25519 || isMlDsa(keyType)) {
+            // Ed25519 and ML-DSA are signature-only algorithms.
+            return Arrays.asList(KeyUsage.DIGITAL_SIGNATURE);
+        } else {
+            return Arrays.asList(KeyUsage.KEY_ENCIPHERMENT, KeyUsage.DIGITAL_SIGNATURE);
         }
     }
 
