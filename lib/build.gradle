@@ -19,11 +19,28 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
+// JDK used to run the tests. Defaults to the JDK that runs Gradle.
+// Use -PtestJdk=<version> to run the tests with another JDK, e.g. one that is too old to run Gradle.
+def gradleJdk = JavaVersion.current().majorVersion as int
+def testJdk = providers.gradleProperty('testJdk').map { it as int }.getOrElse(gradleJdk)
+
 tasks.named('test') {
     useJUnitPlatform()
     testLogging {
         showStackTraces = true
         exceptionFormat = 'full'
+    }
+    if (testJdk != gradleJdk) {
+        javaLauncher = javaToolchains.launcherFor {
+            languageVersion = JavaLanguageVersion.of(testJdk)
+        }
+    }
+}
+
+compileTestJava {
+    // Compile tests so that they can run on the test JDK.
+    if (testJdk != gradleJdk) {
+        options.release = Math.min(testJdk, gradleJdk)
     }
 }
 
@@ -45,7 +62,7 @@ compileJava {
 sourceSets {
     test {
         java {
-            if (JavaVersion.current() < JavaVersion.VERSION_15) {
+            if (testJdk < 15) {
                 exclude '**/TestCredentialJdk15.java'
             }
         }
