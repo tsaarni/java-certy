@@ -27,6 +27,7 @@ import java.security.cert.X509CRL;
 import java.time.Instant;
 import java.util.Date;
 
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.bouncycastle.openssl.PEMParser;
 import org.bouncycastle.util.io.pem.PemObject;
 import org.junit.jupiter.api.BeforeAll;
@@ -125,6 +126,21 @@ public class TestCertificateRevocationList {
         assertNotNull(got);
         assertTrue(got.isRevoked(revokedCert.getCertificate()));
         assertFalse(got.isRevoked(notRevokedCert.getCertificate()));
+    }
+
+    @Test
+    void testMlDsaCa() throws Exception {
+        Credential mlDsaCa = new Credential().subject("CN=ml-dsa-ca").keyType(Credential.KeyType.ML_DSA_87);
+        Credential revoked = new Credential().issuer(mlDsaCa).subject("CN=revoked");
+        CertificateRevocationList crl = new CertificateRevocationList().add(revoked);
+
+        // ML-DSA is not available in JDK before version 25, use Bouncy Castle to parse and verify the CRL.
+        BouncyCastleProvider bc = new BouncyCastleProvider();
+        X509CRL got = (X509CRL) CertificateFactory.getInstance("X.509", bc)
+                .generateCRL(new ByteArrayInputStream(crl.getAsDer()));
+        assertEquals("ML-DSA-87", got.getSigAlgName());
+        got.verify(mlDsaCa.getCertificate().getPublicKey(), bc);
+        assertTrue(got.isRevoked(revoked.getCertificate()));
     }
 
     @Test

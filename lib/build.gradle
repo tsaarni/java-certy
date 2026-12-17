@@ -65,6 +65,9 @@ sourceSets {
             if (testJdk < 15) {
                 exclude '**/TestCredentialJdk15.java'
             }
+            if (testJdk < 25) {
+                exclude '**/TestCredentialJdk25.java'
+            }
         }
     }
 }

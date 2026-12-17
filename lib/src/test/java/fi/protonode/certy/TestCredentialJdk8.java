@@ -23,6 +23,7 @@ import org.bouncycastle.asn1.x509.GeneralName;
 import org.bouncycastle.asn1.x509.GeneralNames;
 import org.bouncycastle.asn1.x509.KeyPurposeId;
 import org.bouncycastle.cert.X509CertificateHolder;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.bouncycastle.openssl.PEMParser;
 import org.bouncycastle.util.io.pem.PemObject;
 import org.junit.jupiter.api.Test;
@@ -44,6 +45,7 @@ import java.nio.file.Path;
 import java.security.KeyFactory;
 import java.security.KeyStore;
 import java.security.NoSuchAlgorithmException;
+import java.security.Provider;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateException;
 import java.security.cert.CertificateFactory;
@@ -258,6 +260,69 @@ class TestCredentialJdk8 {
 
         Credential cred2 = new Credential().subject("CN=joe").keyType(KeyType.RSA).keySize(1);
         assertThrows(IllegalArgumentException.class, () -> cred2.getX509Certificate());
+
+        Credential cred3 = new Credential().subject("CN=joe").keyType(KeyType.ML_DSA_44).keySize(44);
+        assertThrows(IllegalArgumentException.class, () -> cred3.getX509Certificate());
+
+        Credential cred4 = new Credential().subject("CN=joe").keyType(KeyType.ML_DSA_65).keySize(65);
+        assertThrows(IllegalArgumentException.class, () -> cred4.getX509Certificate());
+
+        Credential cred5 = new Credential().subject("CN=joe").keyType(KeyType.ML_DSA_87).keySize(87);
+        assertThrows(IllegalArgumentException.class, () -> cred5.getX509Certificate());
+    }
+
+    @Test
+    void testMlDsaKeyTypes() throws Exception {
+        X509Certificate cert44 = new Credential().subject("CN=joe").keyType(KeyType.ML_DSA_44).getX509Certificate();
+        assertEquals("ML-DSA-44", cert44.getPublicKey().getAlgorithm());
+        assertEquals("ML-DSA-44", cert44.getSigAlgName());
+        cert44.verify(cert44.getPublicKey(), new BouncyCastleProvider());
+
+        X509Certificate cert65 = new Credential().subject("CN=joe").keyType(KeyType.ML_DSA_65).getX509Certificate();
+        assertEquals("ML-DSA-65", cert65.getPublicKey().getAlgorithm());
+        assertEquals("ML-DSA-65", cert65.getSigAlgName());
+        cert65.verify(cert65.getPublicKey(), new BouncyCastleProvider());
+
+        X509Certificate cert87 = new Credential().subject("CN=joe").keyType(KeyType.ML_DSA_87).getX509Certificate();
+        assertEquals("ML-DSA-87", cert87.getPublicKey().getAlgorithm());
+        assertEquals("ML-DSA-87", cert87.getSigAlgName());
+        cert87.verify(cert87.getPublicKey(), new BouncyCastleProvider());
+    }
+
+    @Test
+    void testMlDsaIssuer() throws Exception {
+        Credential ca = new Credential().subject("CN=ca").keyType(KeyType.ML_DSA_87);
+        Credential mlDsaEndEntity = new Credential().subject("CN=ml-dsa").keyType(KeyType.ML_DSA_65).issuer(ca);
+        Credential ecEndEntity = new Credential().subject("CN=ec").issuer(ca);
+        Credential ecCa = new Credential().subject("CN=ec-ca");
+        Credential signedByEcCa = new Credential().subject("CN=ml-dsa").keyType(KeyType.ML_DSA_44).issuer(ecCa);
+
+        assertArrayEquals(new boolean[] { false, false, false, false, false, true, true, false, false },
+                ca.getX509Certificate().getKeyUsage());
+
+        assertEquals("ML-DSA-87", mlDsaEndEntity.getX509Certificate().getSigAlgName());
+        assertEquals("ML-DSA-65", mlDsaEndEntity.getX509Certificate().getPublicKey().getAlgorithm());
+        assertArrayEquals(new boolean[] { true, false, false, false, false, false, false, false, false },
+                mlDsaEndEntity.getX509Certificate().getKeyUsage()); // DigitalSignature only.
+        mlDsaEndEntity.getX509Certificate().verify(ca.getX509Certificate().getPublicKey(), new BouncyCastleProvider());
+
+        assertEquals("ML-DSA-87", ecEndEntity.getX509Certificate().getSigAlgName());
+        assertEquals("EC", ecEndEntity.getX509Certificate().getPublicKey().getAlgorithm());
+        ecEndEntity.getX509Certificate().verify(ca.getX509Certificate().getPublicKey(), new BouncyCastleProvider());
+
+        assertEquals("SHA256WITHECDSA", signedByEcCa.getX509Certificate().getSigAlgName());
+        assertEquals("ML-DSA-44", signedByEcCa.getX509Certificate().getPublicKey().getAlgorithm());
+        signedByEcCa.getX509Certificate().verify(ecCa.getX509Certificate().getPublicKey(), new BouncyCastleProvider());
+    }
+
+    @Test
+    void testMlDsaPems() throws Exception {
+        Credential ca = new Credential().subject("CN=ca").keyType(KeyType.ML_DSA_87);
+        Credential server = new Credential().subject("CN=server").keyType(KeyType.ML_DSA_87).issuer(ca);
+
+        expectPemCertificate(new BufferedReader(new StringReader(server.getCertificateAsPem())), "CN=server");
+        expectPemPrivateKey(new BufferedReader(new StringReader(server.getPrivateKeyAsPem())), "ML-DSA",
+                new BouncyCastleProvider());
     }
 
     @Test
@@ -463,12 +528,20 @@ class TestCredentialJdk8 {
     // Check if reader yields private key in PEM format and it is of given type.
     void expectPemPrivateKey(BufferedReader reader, String expectedKeyType)
             throws IOException, InvalidKeySpecException, NoSuchAlgorithmException {
+        expectPemPrivateKey(reader, expectedKeyType, null);
+    }
+
+    // Check if reader yields private key in PEM format and it is of given type, using given provider (or default if null).
+    void expectPemPrivateKey(BufferedReader reader, String expectedKeyType, Provider provider)
+            throws IOException, InvalidKeySpecException, NoSuchAlgorithmException {
         try (PEMParser parser = new PEMParser(reader)) {
             PemObject obj = parser.readPemObject();
             assertEquals("PRIVATE KEY", obj.getType());
             PKCS8EncodedKeySpec spec = new PKCS8EncodedKeySpec(obj.getContent());
             // Will throw if key is not right type.
-            KeyFactory.getInstance(expectedKeyType).generatePrivate(spec);
+            KeyFactory kf = (provider == null) ? KeyFactory.getInstance(expectedKeyType)
+                    : KeyFactory.getInstance(expectedKeyType, provider);
+            kf.generatePrivate(spec);
         }
     }
 }

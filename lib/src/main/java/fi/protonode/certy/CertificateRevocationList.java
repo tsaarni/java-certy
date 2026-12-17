@@ -34,7 +34,6 @@ import org.bouncycastle.cert.X509v2CRLBuilder;
 import org.bouncycastle.openssl.jcajce.JcaPEMWriter;
 import org.bouncycastle.operator.ContentSigner;
 import org.bouncycastle.operator.OperatorCreationException;
-import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 
 
 /**
@@ -183,8 +182,7 @@ public class CertificateRevocationList {
 
         X509CRLHolder crlHolder;
         try {
-            ContentSigner signer = new JcaContentSignerBuilder(
-                    Credential.signatureAlgorithm(issuer.keyPair.getPublic())).build(issuer.keyPair.getPrivate());
+            ContentSigner signer = Credential.contentSigner(issuer.keyPair);
             crlHolder = crlBuilder.build(signer);
         } catch (OperatorCreationException e) {
             throw new CertificateException("failed to create content signer", e);

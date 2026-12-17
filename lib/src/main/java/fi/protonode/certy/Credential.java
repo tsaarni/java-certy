@@ -83,7 +83,22 @@ public class Credential {
         /**
          * Ed25519 key type. Ed25519 is supported in JDK 15 and later.
          */
-        ED25519
+        ED25519,
+        /**
+         * ML-DSA-44 key type.
+         * On JDK versions before 25, Bouncy Castle provider is required to verify signatures or parse keys.
+         */
+        ML_DSA_44,
+        /**
+         * ML-DSA-65 key type.
+         * On JDK versions before 25, Bouncy Castle provider is required to verify signatures or parse keys.
+         */
+        ML_DSA_65,
+        /**
+         * ML-DSA-87 key type.
+         * On JDK versions before 25, Bouncy Castle provider is required to verify signatures or parse keys.
+         */
+        ML_DSA_87
     }
 
     /** Key usage values for {@link #keyUsages}. */
@@ -129,6 +144,10 @@ public class Credential {
             return val;
         }
     }
+
+    // Bouncy Castle provider, used for ML-DSA since it is not available in JDK before version 25.
+    // The provider is not registered globally, to avoid side effects on the caller's JCA configuration.
+    private static final BouncyCastleProvider BC_PROVIDER = new BouncyCastleProvider();
 
     // Attributes set by user via builder methods.
     protected X500Name subject;
@@ -211,6 +230,7 @@ public class Credential {
 
     /**
      * Defines the key length in bits.
+     * Not used for ML-DSA.
      * Default value is 256 (EC) or 2048 (RSA) if keySize is not set.
      * <p>
      * Examples:
@@ -270,6 +290,7 @@ public class Credential {
      * CertSign and CRLSign are set for CA certificates.
      * KeyEncipherment and DigitalSignature are set for end-entity certificates with RSA key.
      * KeyEncipherment, DigitalSignature and KeyAgreement are set for end-entity certificates with EC key.
+     * DigitalSignature is set for end-entity certificates with ML-DSA key.
      *
      * @param val List of key usages.
      * @return The Credential itself.
@@ -381,12 +402,10 @@ public class Credential {
 
             if (issuer == null) {
                 effectiveIssuer = subject;
-                    signer = new JcaContentSignerBuilder(signatureAlgorithm(keyPair.getPublic()))
-                            .build(keyPair.getPrivate());
+                signer = contentSigner(keyPair);
             } else {
                 effectiveIssuer = issuer.subject;
-                signer = new JcaContentSignerBuilder(signatureAlgorithm(issuer.keyPair.getPublic()))
-                        .build(issuer.keyPair.getPrivate());
+                signer = contentSigner(issuer.keyPair);
             }
 
             JcaX509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(
@@ -425,7 +444,7 @@ public class Credential {
                         new DistributionPoint[] { new DistributionPoint(dp, null, null) }));
             }
 
-            certificate = new JcaX509CertificateConverter().setProvider(new BouncyCastleProvider())
+            certificate = new JcaX509CertificateConverter().setProvider(BC_PROVIDER)
                     .getCertificate(builder.build(signer));
         } catch (CertIOException | OperatorCreationException e) {
             throw new CertificateException(e.toString());
@@ -649,6 +668,9 @@ public class Credential {
                 // https://github.com/openjdk/jdk/blob/0530f4e517be5d5b3ff10be8a0764e564f068c06/src/java.base/share/classes/sun/security/ssl/X509KeyManagerImpl.java#L604-L618
                 keyUsages = Arrays.asList(KeyUsage.KEY_ENCIPHERMENT, KeyUsage.DIGITAL_SIGNATURE,
                         KeyUsage.KEY_AGREEMENT);
+            } else if (isMlDsa(keyType)) {
+                // ML-DSA is a signature-only algorithm.
+                keyUsages = Arrays.asList(KeyUsage.DIGITAL_SIGNATURE);
             } else {
                 keyUsages = Arrays.asList(KeyUsage.KEY_ENCIPHERMENT, KeyUsage.DIGITAL_SIGNATURE);
             }
@@ -661,6 +683,14 @@ public class Credential {
 
     // Returns new key pair.
     private static KeyPair newKeyPair(KeyType keyType, int keySize) throws NoSuchAlgorithmException {
+        if (isMlDsa(keyType)) {
+            if (keySize != 0) {
+                throw new IllegalArgumentException("key size is not used for ML-DSA");
+            }
+            // The parameter set is selected by the algorithm name, e.g. "ML-DSA-87".
+            return KeyPairGenerator.getInstance(keyType.name().replace('_', '-'), BC_PROVIDER).generateKeyPair();
+        }
+
         KeyPairGenerator keyGen;
         keyGen = KeyPairGenerator.getInstance(keyType.name());
         SecureRandom prng = new SecureRandom();
@@ -688,8 +718,38 @@ public class Credential {
                 return "SHA256WithRSAEncryption";
             case "EdDSA":
                 return "Ed25519";
+            case "ML-DSA-44":
+            case "ML-DSA-65":
+            case "ML-DSA-87":
+                return pub.getAlgorithm();
             default:
                 throw new UnsupportedOperationException("unsupported private key algorithm: " + pub.getAlgorithm());
+        }
+    }
+
+    // Returns content signer for signing certificates and CRLs with given key pair.
+    static ContentSigner contentSigner(KeyPair signingKeyPair) throws OperatorCreationException {
+        JcaContentSignerBuilder builder = new JcaContentSignerBuilder(signatureAlgorithm(signingKeyPair.getPublic()));
+        if (isMlDsa(signingKeyPair.getPublic())) {
+            builder.setProvider(BC_PROVIDER);
+        }
+        return builder.build(signingKeyPair.getPrivate());
+    }
+
+    // Returns true if key type is ML-DSA.
+    private static boolean isMlDsa(KeyType keyType) {
+        return keyType == KeyType.ML_DSA_44 || keyType == KeyType.ML_DSA_65 || keyType == KeyType.ML_DSA_87;
+    }
+
+    // Returns true if public key is ML-DSA.
+    private static boolean isMlDsa(PublicKey pub) {
+        switch (pub.getAlgorithm()) {
+            case "ML-DSA-44":
+            case "ML-DSA-65":
+            case "ML-DSA-87":
+                return true;
+            default:
+                return false;
         }
     }
 
