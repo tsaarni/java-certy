@@ -423,6 +423,18 @@ class TestCredentialJdk8 {
         assertNotEquals(BigInteger.valueOf(0), certNoExplicitSerial1.getSerialNumber());
         assertNotEquals(BigInteger.valueOf(0), certNoExplicitSerial2.getSerialNumber());
         assertNotEquals(certNoExplicitSerial1.getSerialNumber(), certNoExplicitSerial2.getSerialNumber());
+
+        // Random serial number is positive and fits in 20 octets (RFC 5280).
+        assertEquals(1, certNoExplicitSerial1.getSerialNumber().signum());
+        assertTrue(certNoExplicitSerial1.getSerialNumber().toByteArray().length <= 20);
+
+        // New serial number is used when certificate is generated again, unless set explicitly.
+        Credential cred = new Credential().subject("CN=joe");
+        BigInteger first = cred.getX509Certificate().getSerialNumber();
+        assertNotEquals(first, cred.generate().getX509Certificate().getSerialNumber());
+        cred.serial(serial).generate();
+        assertEquals(serial, cred.getX509Certificate().getSerialNumber());
+        assertEquals(serial, cred.generate().getX509Certificate().getSerialNumber());
     }
 
     @Test

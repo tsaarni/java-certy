@@ -34,7 +34,6 @@ import java.security.cert.X509Certificate;
 import java.security.interfaces.ECPublicKey;
 import java.security.spec.EllipticCurve;
 import java.time.Duration;
-import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -337,7 +336,7 @@ public class Credential {
 
     /**
      * Defines serial number.
-     * Default value is current time in milliseconds.
+     * Default value is a random number. A new random number is used each time the certificate is generated.
      *
      * @param val Value for serial number.
      * @return The Credential itself.
@@ -380,8 +379,7 @@ public class Credential {
             boolean effectiveIsCa = (isCa != null) ? isCa : (issuer == null);
             List<KeyUsage> effectiveKeyUsages = !keyUsages.isEmpty() ? keyUsages
                     : defaultKeyUsages(effectiveKeyType, effectiveIsCa);
-            BigInteger effectiveSerial = (serial != null) ? serial
-                    : BigInteger.valueOf(Instant.now().toEpochMilli()); // Current time in milliseconds.
+            BigInteger effectiveSerial = (serial != null) ? serial : randomSerial();
             Duration effectiveExpires = (expires != null) ? expires : Duration.of(365, ChronoUnit.DAYS);
 
             keyPair = newKeyPair(effectiveKeyType, effectiveKeySize);
@@ -643,6 +641,11 @@ public class Credential {
         if (certificate == null || keyPair == null) {
             generate();
         }
+    }
+
+    // Returns random positive serial number with 128 bits of randomness.
+    private static BigInteger randomSerial() {
+        return new BigInteger(128, new SecureRandom()).add(BigInteger.ONE);
     }
 
     // Returns default key size for given key type.
