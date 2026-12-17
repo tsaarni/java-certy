@@ -137,4 +137,4 @@ server, Jun 18, 2022, PrivateKeyEntry,
 Certificate fingerprint (SHA-256): 4E:6A:7C:57:B7:21:31:E2:58:6E:35:95:5F:26:4F:8F:F9:F4...
 ```
 
-Check out the [unit tests](lib/src/test/java/fi/protonode/certy/TestCredential.java) for more code examples.
+Check out the [unit tests](lib/src/test/java/fi/protonode/certy/) for more code examples.
