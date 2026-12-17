@@ -15,6 +15,7 @@
  */
 package fi.protonode.certy;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -27,13 +28,16 @@ import java.security.cert.X509CRL;
 import java.security.cert.X509Certificate;
 import java.security.spec.PKCS8EncodedKeySpec;
 
+import javax.crypto.KEM;
+import javax.crypto.SecretKey;
+
 import org.junit.jupiter.api.Test;
 
 import fi.protonode.certy.Credential.KeyType;
 
 /**
  * Test cases for Credential class using JDK 25 and later.
- * Checks that ML-DSA certificates, CRLs and keys work with JDK's own providers, without Bouncy Castle.
+ * Checks that ML-DSA and ML-KEM certificates, CRLs and keys work with JDK's own providers, without Bouncy Castle.
  */
 class TestCredentialJdk25 {
 
@@ -66,6 +70,27 @@ class TestCredentialJdk25 {
         signer.initVerify(serverCert);
         signer.update(data);
         assertTrue(signer.verify(sig));
+    }
+
+    @Test
+    void testMlKemWithJdkProviders() throws Exception {
+        Credential ca = new Credential().subject("CN=ca").keyType(KeyType.ML_DSA_87);
+        Credential kem = new Credential().subject("CN=kem").keyType(KeyType.ML_KEM_1024).issuer(ca);
+
+        CertificateFactory cf = CertificateFactory.getInstance("X.509");
+        X509Certificate caCert = (X509Certificate) cf
+                .generateCertificate(new ByteArrayInputStream(ca.getCertificate().getEncoded()));
+        X509Certificate kemCert = (X509Certificate) cf
+                .generateCertificate(new ByteArrayInputStream(kem.getCertificate().getEncoded()));
+        kemCert.verify(caCert.getPublicKey());
+
+        // Encapsulate with the public key from the certificate and decapsulate with the private key parsed by JDK.
+        PrivateKey key = KeyFactory.getInstance("ML-KEM")
+                .generatePrivate(new PKCS8EncodedKeySpec(kem.getPrivateKey().getEncoded()));
+        KEM mlKem = KEM.getInstance("ML-KEM");
+        KEM.Encapsulated encapsulated = mlKem.newEncapsulator(kemCert.getPublicKey()).encapsulate();
+        SecretKey decapsulated = mlKem.newDecapsulator(key).decapsulate(encapsulated.encapsulation());
+        assertArrayEquals(encapsulated.key().getEncoded(), decapsulated.getEncoded());
     }
 
 }

@@ -98,7 +98,22 @@ public class Credential {
          * ML-DSA-87 key type.
          * On JDK versions before 25, Bouncy Castle provider is required to verify signatures or parse keys.
          */
-        ML_DSA_87
+        ML_DSA_87,
+        /**
+         * ML-KEM-512 key type. ML-KEM keys cannot sign, so the issuer must be set.
+         * On JDK versions before 25, Bouncy Castle provider is required to parse keys.
+         */
+        ML_KEM_512,
+        /**
+         * ML-KEM-768 key type. ML-KEM keys cannot sign, so the issuer must be set.
+         * On JDK versions before 25, Bouncy Castle provider is required to parse keys.
+         */
+        ML_KEM_768,
+        /**
+         * ML-KEM-1024 key type. ML-KEM keys cannot sign, so the issuer must be set.
+         * On JDK versions before 25, Bouncy Castle provider is required to parse keys.
+         */
+        ML_KEM_1024
     }
 
     /** Key usage values for {@link #keyUsages}. */
@@ -145,7 +160,7 @@ public class Credential {
         }
     }
 
-    // Bouncy Castle provider, used for ML-DSA since it is not available in JDK before version 25.
+    // Bouncy Castle provider, used for ML-DSA and ML-KEM since they are not available in JDK before version 25.
     // The provider is not registered globally, to avoid side effects on the caller's JCA configuration.
     private static final BouncyCastleProvider BC_PROVIDER = new BouncyCastleProvider();
 
@@ -231,7 +246,7 @@ public class Credential {
 
     /**
      * Defines the key length in bits.
-     * Not used for ML-DSA.
+     * Not used for ML-DSA or ML-KEM.
      * Default value is 384 (EC) or 3072 (RSA) if keySize is not set.
      * <p>
      * Examples:
@@ -292,6 +307,7 @@ public class Credential {
      * KeyEncipherment and DigitalSignature are set for end-entity certificates with RSA key.
      * KeyEncipherment, DigitalSignature and KeyAgreement are set for end-entity certificates with EC key.
      * DigitalSignature is set for end-entity certificates with Ed25519 or ML-DSA key.
+     * KeyEncipherment is set for end-entity certificates with ML-KEM key.
      *
      * @param val List of key usages.
      * @return The Credential itself.
@@ -390,6 +406,9 @@ public class Credential {
             // Use values set by the user, or defaults for values that are not set.
             // Defaults are not stored, so they are chosen again if values are changed and generate() is called again.
             KeyType effectiveKeyType = (keyType != null) ? keyType : KeyType.EC;
+            if (issuer == null && isMlKem(effectiveKeyType)) {
+                throw new IllegalArgumentException("issuer must be set: ML-KEM key cannot be used to self-sign");
+            }
             int effectiveKeySize = (keySize != 0) ? keySize : defaultKeySize(effectiveKeyType);
             boolean effectiveIsCa = (isCa != null) ? isCa : (issuer == null);
             List<KeyUsage> effectiveKeyUsages = !keyUsages.isEmpty() ? keyUsages
@@ -687,6 +706,9 @@ public class Credential {
         } else if (keyType == KeyType.ED25519 || isMlDsa(keyType)) {
             // Ed25519 and ML-DSA are signature-only algorithms.
             return Arrays.asList(KeyUsage.DIGITAL_SIGNATURE);
+        } else if (isMlKem(keyType)) {
+            // ML-KEM is a key encapsulation algorithm.
+            return Arrays.asList(KeyUsage.KEY_ENCIPHERMENT);
         } else {
             return Arrays.asList(KeyUsage.KEY_ENCIPHERMENT, KeyUsage.DIGITAL_SIGNATURE);
         }
@@ -694,12 +716,13 @@ public class Credential {
 
     // Returns new key pair.
     private static KeyPair newKeyPair(KeyType keyType, int keySize) throws NoSuchAlgorithmException {
-        if (isMlDsa(keyType)) {
+        if (isMlDsa(keyType) || isMlKem(keyType)) {
+            // The parameter set is selected by the algorithm name, e.g. "ML-DSA-87" or "ML-KEM-1024".
+            String algorithm = keyType.name().replace('_', '-');
             if (keySize != 0) {
-                throw new IllegalArgumentException("key size is not used for ML-DSA");
+                throw new IllegalArgumentException("key size is not used for " + algorithm);
             }
-            // The parameter set is selected by the algorithm name, e.g. "ML-DSA-87".
-            return KeyPairGenerator.getInstance(keyType.name().replace('_', '-'), BC_PROVIDER).generateKeyPair();
+            return KeyPairGenerator.getInstance(algorithm, BC_PROVIDER).generateKeyPair();
         }
 
         KeyPairGenerator keyGen;
@@ -761,6 +784,11 @@ public class Credential {
     // Returns true if key type is ML-DSA.
     private static boolean isMlDsa(KeyType keyType) {
         return keyType == KeyType.ML_DSA_44 || keyType == KeyType.ML_DSA_65 || keyType == KeyType.ML_DSA_87;
+    }
+
+    // Returns true if key type is ML-KEM.
+    private static boolean isMlKem(KeyType keyType) {
+        return keyType == KeyType.ML_KEM_512 || keyType == KeyType.ML_KEM_768 || keyType == KeyType.ML_KEM_1024;
     }
 
     // Returns true if public key is ML-DSA.

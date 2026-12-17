@@ -270,6 +270,10 @@ class TestCredentialJdk8 {
 
         Credential cred5 = new Credential().subject("CN=joe").keyType(KeyType.ML_DSA_87).keySize(87);
         assertThrows(IllegalArgumentException.class, () -> cred5.getX509Certificate());
+
+        Credential ca = new Credential().subject("CN=ca");
+        Credential cred6 = new Credential().subject("CN=joe").keyType(KeyType.ML_KEM_1024).keySize(1024).issuer(ca);
+        assertThrows(IllegalArgumentException.class, () -> cred6.getX509Certificate());
     }
 
     @Test
@@ -314,6 +318,52 @@ class TestCredentialJdk8 {
         assertEquals("SHA384WITHECDSA", signedByEcCa.getX509Certificate().getSigAlgName());
         assertEquals("ML-DSA-44", signedByEcCa.getX509Certificate().getPublicKey().getAlgorithm());
         signedByEcCa.getX509Certificate().verify(ecCa.getX509Certificate().getPublicKey(), new BouncyCastleProvider());
+    }
+
+    @Test
+    void testMlKemKeyTypes() throws Exception {
+        Credential ca = new Credential().subject("CN=ca").keyType(KeyType.ML_DSA_87);
+
+        X509Certificate cert512 = new Credential().subject("CN=joe").keyType(KeyType.ML_KEM_512).issuer(ca)
+                .getX509Certificate();
+        assertEquals("ML-KEM-512", cert512.getPublicKey().getAlgorithm());
+        cert512.verify(ca.getX509Certificate().getPublicKey(), new BouncyCastleProvider());
+
+        X509Certificate cert768 = new Credential().subject("CN=joe").keyType(KeyType.ML_KEM_768).issuer(ca)
+                .getX509Certificate();
+        assertEquals("ML-KEM-768", cert768.getPublicKey().getAlgorithm());
+        cert768.verify(ca.getX509Certificate().getPublicKey(), new BouncyCastleProvider());
+
+        X509Certificate cert1024 = new Credential().subject("CN=joe").keyType(KeyType.ML_KEM_1024).issuer(ca)
+                .getX509Certificate();
+        assertEquals("ML-KEM-1024", cert1024.getPublicKey().getAlgorithm());
+        cert1024.verify(ca.getX509Certificate().getPublicKey(), new BouncyCastleProvider());
+        assertArrayEquals(new boolean[] { false, false, true, false, false, false, false, false, false },
+                cert1024.getKeyUsage()); // KeyEncipherment only.
+        assertEquals(-1, cert1024.getBasicConstraints()); // CA:false
+    }
+
+    @Test
+    void testMlKemCannotSign() {
+        // ML-KEM key cannot self-sign.
+        Credential selfSigned = new Credential().subject("CN=joe").keyType(KeyType.ML_KEM_1024);
+        assertThrows(IllegalArgumentException.class, () -> selfSigned.getX509Certificate());
+
+        // ML-KEM key cannot sign other certificates.
+        Credential ca = new Credential().subject("CN=ca");
+        Credential kem = new Credential().subject("CN=kem").keyType(KeyType.ML_KEM_1024).issuer(ca);
+        Credential endEntity = new Credential().subject("CN=end-entity").issuer(kem);
+        assertThrows(UnsupportedOperationException.class, () -> endEntity.getX509Certificate());
+    }
+
+    @Test
+    void testMlKemPems() throws Exception {
+        Credential ca = new Credential().subject("CN=ca");
+        Credential kem = new Credential().subject("CN=kem").keyType(KeyType.ML_KEM_1024).issuer(ca);
+
+        expectPemCertificate(new BufferedReader(new StringReader(kem.getCertificateAsPem())), "CN=kem");
+        expectPemPrivateKey(new BufferedReader(new StringReader(kem.getPrivateKeyAsPem())), "ML-KEM",
+                new BouncyCastleProvider());
     }
 
     @Test
