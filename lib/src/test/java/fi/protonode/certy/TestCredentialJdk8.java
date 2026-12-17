@@ -91,9 +91,9 @@ class TestCredentialJdk8 {
     @Test
     void testDefaultKeySizes() throws Exception {
         Credential credEc = new Credential().subject("CN=joe");
-        expectKey(credEc.getX509Certificate(), "EC", 256);
+        expectKey(credEc.getX509Certificate(), "EC", 384);
         Credential credRsa = new Credential().keyType(KeyType.RSA).subject("CN=joe");
-        expectKey(credRsa.getX509Certificate(), "RSA", 2048);
+        expectKey(credRsa.getX509Certificate(), "RSA", 3072);
     }
 
     @Test
@@ -311,7 +311,7 @@ class TestCredentialJdk8 {
         assertEquals("EC", ecEndEntity.getX509Certificate().getPublicKey().getAlgorithm());
         ecEndEntity.getX509Certificate().verify(ca.getX509Certificate().getPublicKey(), new BouncyCastleProvider());
 
-        assertEquals("SHA256WITHECDSA", signedByEcCa.getX509Certificate().getSigAlgName());
+        assertEquals("SHA384WITHECDSA", signedByEcCa.getX509Certificate().getSigAlgName());
         assertEquals("ML-DSA-44", signedByEcCa.getX509Certificate().getPublicKey().getAlgorithm());
         signedByEcCa.getX509Certificate().verify(ecCa.getX509Certificate().getPublicKey(), new BouncyCastleProvider());
     }
@@ -389,10 +389,10 @@ class TestCredentialJdk8 {
         // Defaults are chosen again when values are changed after generate().
         Credential cred = new Credential().subject("CN=joe");
         cred.generate();
-        expectKey(cred.getX509Certificate(), "EC", 256);
+        expectKey(cred.getX509Certificate(), "EC", 384);
 
         cred.keyType(KeyType.RSA).generate();
-        expectKey(cred.getX509Certificate(), "RSA", 2048);
+        expectKey(cred.getX509Certificate(), "RSA", 3072);
 
         cred.keyType(KeyType.ML_DSA_87).generate();
         assertEquals("ML-DSA-87", cred.getX509Certificate().getPublicKey().getAlgorithm());

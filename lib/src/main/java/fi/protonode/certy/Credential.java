@@ -232,11 +232,11 @@ public class Credential {
     /**
      * Defines the key length in bits.
      * Not used for ML-DSA.
-     * Default value is 256 (EC) or 2048 (RSA) if keySize is not set.
+     * Default value is 384 (EC) or 3072 (RSA) if keySize is not set.
      * <p>
      * Examples:
      * For keyType EC: 256, 384, 521.
-     * For keyType RSA: 1024, 2048, 4096.
+     * For keyType RSA: 1024, 2048, 3072, 4096.
      * For keyType ED25519: 255.
      *
      * @param val Key size.
@@ -667,9 +667,9 @@ public class Credential {
     private static int defaultKeySize(KeyType keyType) {
         switch (keyType) {
             case EC:
-                return 256;
+                return 384;
             case RSA:
-                return 2048;
+                return 3072;
             case ED25519:
                 return 255;
             default:
