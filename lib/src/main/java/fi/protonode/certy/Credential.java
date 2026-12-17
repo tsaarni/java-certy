@@ -290,7 +290,7 @@ public class Credential {
      * CertSign and CRLSign are set for CA certificates.
      * KeyEncipherment and DigitalSignature are set for end-entity certificates with RSA key.
      * KeyEncipherment, DigitalSignature and KeyAgreement are set for end-entity certificates with EC key.
-     * DigitalSignature is set for end-entity certificates with ML-DSA key.
+     * DigitalSignature is set for end-entity certificates with Ed25519 or ML-DSA key.
      *
      * @param val List of key usages.
      * @return The Credential itself.
@@ -668,8 +668,8 @@ public class Credential {
                 // https://github.com/openjdk/jdk/blob/0530f4e517be5d5b3ff10be8a0764e564f068c06/src/java.base/share/classes/sun/security/ssl/X509KeyManagerImpl.java#L604-L618
                 keyUsages = Arrays.asList(KeyUsage.KEY_ENCIPHERMENT, KeyUsage.DIGITAL_SIGNATURE,
                         KeyUsage.KEY_AGREEMENT);
-            } else if (isMlDsa(keyType)) {
-                // ML-DSA is a signature-only algorithm.
+            } else if (keyType == KeyType.ED25519 || isMlDsa(keyType)) {
+                // Ed25519 and ML-DSA are signature-only algorithms.
                 keyUsages = Arrays.asList(KeyUsage.DIGITAL_SIGNATURE);
             } else {
                 keyUsages = Arrays.asList(KeyUsage.KEY_ENCIPHERMENT, KeyUsage.DIGITAL_SIGNATURE);
