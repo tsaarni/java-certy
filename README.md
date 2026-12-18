@@ -60,58 +60,64 @@ $ openssl x509 -in ca.pem -text -noout
 Certificate:
     Data:
         Version: 3 (0x2)
-        Serial Number: 1655536454193 (0x18175a98a31)
-        Signature Algorithm: ecdsa-with-SHA256
+        Serial Number:
+            df:98:08:51:ab:a4:4c:2f:2e:f3:c4:3f:7f:65:6c:b4
+        Signature Algorithm: ecdsa-with-SHA384
         Issuer: CN = ca
         Validity
-            Not Before: Jun 18 07:14:14 2022 GMT
-            Not After : Jun 18 07:14:14 2023 GMT
+            Not Before: Dec 17 12:29:44 2026 GMT
+            Not After : Dec 17 12:29:44 2027 GMT
         Subject: CN = ca
         Subject Public Key Info:
             Public Key Algorithm: id-ecPublicKey
-                Public-Key: (256 bit)
+                Public-Key: (384 bit)
                 pub:
                     ...
-                ASN1 OID: prime256v1
-                NIST CURVE: P-256
+                ASN1 OID: secp384r1
+                NIST CURVE: P-384
         X509v3 extensions:
             X509v3 Basic Constraints: critical
                 CA:TRUE
             X509v3 Subject Key Identifier:
-                8F:14:88:5A:27:5D:F5:B8:8D:16:AB:F1:51:21:29:F8:52:5A:65:0B
+                65:8B:57:8E:05:EC:56:7E:A6:57:B9:ED:62:8A:BC:03:AB:45:E1:87
+            X509v3 Authority Key Identifier:
+                65:8B:57:8E:05:EC:56:7E:A6:57:B9:ED:62:8A:BC:03:AB:45:E1:87
             X509v3 Key Usage: critical
                 Certificate Sign, CRL Sign
-    Signature Algorithm: ecdsa-with-SHA256
+    Signature Algorithm: ecdsa-with-SHA384
          ...
 
 $ openssl x509 -in server.pem -text -noout
 Certificate:
     Data:
         Version: 3 (0x2)
-        Serial Number: 1655536454415 (0x18175a98b0f)
-        Signature Algorithm: ecdsa-with-SHA256
+        Serial Number:
+            fd:39:f6:39:30:fd:58:3f:5a:b5:c3:70:f4:8d:df:6c
+        Signature Algorithm: ecdsa-with-SHA384
         Issuer: CN = ca
         Validity
-            Not Before: Jun 18 07:14:14 2022 GMT
-            Not After : Jun 18 07:14:14 2023 GMT
+            Not Before: Dec 17 12:29:44 2026 GMT
+            Not After : Dec 17 12:29:44 2027 GMT
         Subject: CN = server
         Subject Public Key Info:
             Public Key Algorithm: id-ecPublicKey
-                Public-Key: (256 bit)
+                Public-Key: (384 bit)
                 pub:
                     ...
-                ASN1 OID: prime256v1
-                NIST CURVE: P-256
+                ASN1 OID: secp384r1
+                NIST CURVE: P-384
         X509v3 extensions:
             X509v3 Basic Constraints: critical
                 CA:FALSE
             X509v3 Subject Key Identifier:
-                B0:AC:25:D9:8D:5D:17:02:22:DA:71:C0:52:04:D3:8E:B4:A0:AC:D9
+                E8:BC:08:6F:51:79:8D:3D:6E:D6:1A:4B:61:9B:30:20:D9:A7:9E:1C
+            X509v3 Authority Key Identifier:
+                65:8B:57:8E:05:EC:56:7E:A6:57:B9:ED:62:8A:BC:03:AB:45:E1:87
             X509v3 Key Usage: critical
                 Digital Signature, Key Encipherment, Key Agreement
             X509v3 Subject Alternative Name:
                 DNS:app.127.0.0.1.nip.io
-    Signature Algorithm: ecdsa-with-SHA256
+    Signature Algorithm: ecdsa-with-SHA384
          ...
 ```
 

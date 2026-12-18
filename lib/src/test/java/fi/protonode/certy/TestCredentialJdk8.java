@@ -23,6 +23,7 @@ import org.bouncycastle.asn1.x509.GeneralName;
 import org.bouncycastle.asn1.x509.GeneralNames;
 import org.bouncycastle.asn1.x509.KeyPurposeId;
 import org.bouncycastle.cert.X509CertificateHolder;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.bouncycastle.openssl.PEMParser;
 import org.bouncycastle.util.io.pem.PemObject;
 import org.junit.jupiter.api.Test;
@@ -44,6 +45,7 @@ import java.nio.file.Path;
 import java.security.KeyFactory;
 import java.security.KeyStore;
 import java.security.NoSuchAlgorithmException;
+import java.security.Provider;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateException;
 import java.security.cert.CertificateFactory;
@@ -53,6 +55,7 @@ import java.security.interfaces.RSAPublicKey;
 import java.security.spec.ECParameterSpec;
 import java.security.spec.InvalidKeySpecException;
 import java.security.spec.PKCS8EncodedKeySpec;
+import java.security.spec.RSAPublicKeySpec;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -88,9 +91,9 @@ class TestCredentialJdk8 {
     @Test
     void testDefaultKeySizes() throws Exception {
         Credential credEc = new Credential().subject("CN=joe");
-        expectKey(credEc.getX509Certificate(), "EC", 256);
+        expectKey(credEc.getX509Certificate(), "EC", 384);
         Credential credRsa = new Credential().keyType(KeyType.RSA).subject("CN=joe");
-        expectKey(credRsa.getX509Certificate(), "RSA", 2048);
+        expectKey(credRsa.getX509Certificate(), "RSA", 3072);
     }
 
     @Test
@@ -206,9 +209,19 @@ class TestCredentialJdk8 {
         assertEquals(Integer.MAX_VALUE, issuer.getX509Certificate().getBasicConstraints()); // CA:true
 
         Credential endEntity = new Credential().subject("CN=end-entity").issuer(issuer);
-        assertArrayEquals(new boolean[] { true, false, true, false, true, false, false, false, false },
+        assertArrayEquals(new boolean[] { true, false, false, false, true, false, false, false, false },
                 endEntity.getX509Certificate().getKeyUsage());
         assertEquals(-1, endEntity.getX509Certificate().getBasicConstraints()); // CA:false
+    }
+
+    @Test
+    void testRsaKeyUsages() throws Exception {
+        Credential ca = new Credential().subject("CN=ca").keyType(KeyType.RSA);
+        assertArrayEquals(new boolean[] { false, false, false, false, false, true, true, false, false },
+                ca.getX509Certificate().getKeyUsage());
+        Credential endEntity = new Credential().subject("CN=end-entity").keyType(KeyType.RSA).issuer(ca);
+        assertArrayEquals(new boolean[] { true, false, true, false, false, false, false, false, false },
+                endEntity.getX509Certificate().getKeyUsage());
     }
 
     @Test
@@ -258,6 +271,126 @@ class TestCredentialJdk8 {
 
         Credential cred2 = new Credential().subject("CN=joe").keyType(KeyType.RSA).keySize(1);
         assertThrows(IllegalArgumentException.class, () -> cred2.getX509Certificate());
+
+        Credential cred3 = new Credential().subject("CN=joe").keyType(KeyType.ML_DSA_44).keySize(44);
+        assertThrows(IllegalArgumentException.class, () -> cred3.getX509Certificate());
+
+        Credential cred4 = new Credential().subject("CN=joe").keyType(KeyType.ML_DSA_65).keySize(65);
+        assertThrows(IllegalArgumentException.class, () -> cred4.getX509Certificate());
+
+        Credential cred5 = new Credential().subject("CN=joe").keyType(KeyType.ML_DSA_87).keySize(87);
+        assertThrows(IllegalArgumentException.class, () -> cred5.getX509Certificate());
+
+        Credential ca = new Credential().subject("CN=ca");
+        Credential cred6 = new Credential().subject("CN=joe").keyType(KeyType.ML_KEM_1024).keySize(1024).issuer(ca);
+        assertThrows(IllegalArgumentException.class, () -> cred6.getX509Certificate());
+    }
+
+    @Test
+    void testMlDsaKeyTypes() throws Exception {
+        X509Certificate cert44 = new Credential().subject("CN=joe").keyType(KeyType.ML_DSA_44).getX509Certificate();
+        assertEquals("ML-DSA-44", cert44.getPublicKey().getAlgorithm());
+        assertEquals("ML-DSA-44", cert44.getSigAlgName());
+        cert44.verify(cert44.getPublicKey(), new BouncyCastleProvider());
+
+        X509Certificate cert65 = new Credential().subject("CN=joe").keyType(KeyType.ML_DSA_65).getX509Certificate();
+        assertEquals("ML-DSA-65", cert65.getPublicKey().getAlgorithm());
+        assertEquals("ML-DSA-65", cert65.getSigAlgName());
+        cert65.verify(cert65.getPublicKey(), new BouncyCastleProvider());
+
+        X509Certificate cert87 = new Credential().subject("CN=joe").keyType(KeyType.ML_DSA_87).getX509Certificate();
+        assertEquals("ML-DSA-87", cert87.getPublicKey().getAlgorithm());
+        assertEquals("ML-DSA-87", cert87.getSigAlgName());
+        cert87.verify(cert87.getPublicKey(), new BouncyCastleProvider());
+    }
+
+    @Test
+    void testMlDsaIssuer() throws Exception {
+        Credential ca = new Credential().subject("CN=ca").keyType(KeyType.ML_DSA_87);
+        Credential mlDsaEndEntity = new Credential().subject("CN=ml-dsa").keyType(KeyType.ML_DSA_65).issuer(ca);
+        Credential ecEndEntity = new Credential().subject("CN=ec").issuer(ca);
+        Credential ecCa = new Credential().subject("CN=ec-ca");
+        Credential signedByEcCa = new Credential().subject("CN=ml-dsa").keyType(KeyType.ML_DSA_44).issuer(ecCa);
+
+        assertArrayEquals(new boolean[] { false, false, false, false, false, true, true, false, false },
+                ca.getX509Certificate().getKeyUsage());
+
+        assertEquals("ML-DSA-87", mlDsaEndEntity.getX509Certificate().getSigAlgName());
+        assertEquals("ML-DSA-65", mlDsaEndEntity.getX509Certificate().getPublicKey().getAlgorithm());
+        assertArrayEquals(new boolean[] { true, false, false, false, false, false, false, false, false },
+                mlDsaEndEntity.getX509Certificate().getKeyUsage()); // DigitalSignature only.
+        mlDsaEndEntity.getX509Certificate().verify(ca.getX509Certificate().getPublicKey(), new BouncyCastleProvider());
+
+        assertEquals("ML-DSA-87", ecEndEntity.getX509Certificate().getSigAlgName());
+        assertEquals("EC", ecEndEntity.getX509Certificate().getPublicKey().getAlgorithm());
+        ecEndEntity.getX509Certificate().verify(ca.getX509Certificate().getPublicKey(), new BouncyCastleProvider());
+
+        assertEquals("SHA384WITHECDSA", signedByEcCa.getX509Certificate().getSigAlgName());
+        assertEquals("ML-DSA-44", signedByEcCa.getX509Certificate().getPublicKey().getAlgorithm());
+        signedByEcCa.getX509Certificate().verify(ecCa.getX509Certificate().getPublicKey(), new BouncyCastleProvider());
+    }
+
+    @Test
+    void testMlKemKeyTypes() throws Exception {
+        Credential ca = new Credential().subject("CN=ca").keyType(KeyType.ML_DSA_87);
+
+        X509Certificate cert512 = new Credential().subject("CN=joe").keyType(KeyType.ML_KEM_512).issuer(ca)
+                .getX509Certificate();
+        assertEquals("ML-KEM-512", cert512.getPublicKey().getAlgorithm());
+        cert512.verify(ca.getX509Certificate().getPublicKey(), new BouncyCastleProvider());
+
+        X509Certificate cert768 = new Credential().subject("CN=joe").keyType(KeyType.ML_KEM_768).issuer(ca)
+                .getX509Certificate();
+        assertEquals("ML-KEM-768", cert768.getPublicKey().getAlgorithm());
+        cert768.verify(ca.getX509Certificate().getPublicKey(), new BouncyCastleProvider());
+
+        X509Certificate cert1024 = new Credential().subject("CN=joe").keyType(KeyType.ML_KEM_1024).issuer(ca)
+                .getX509Certificate();
+        assertEquals("ML-KEM-1024", cert1024.getPublicKey().getAlgorithm());
+        cert1024.verify(ca.getX509Certificate().getPublicKey(), new BouncyCastleProvider());
+        assertArrayEquals(new boolean[] { false, false, true, false, false, false, false, false, false },
+                cert1024.getKeyUsage()); // KeyEncipherment only.
+        assertEquals(-1, cert1024.getBasicConstraints()); // CA:false
+
+        // CA:true can be set, but key usage stays KeyEncipherment only.
+        X509Certificate kemCa = new Credential().subject("CN=joe").keyType(KeyType.ML_KEM_1024).issuer(ca).ca(true)
+                .getX509Certificate();
+        assertArrayEquals(new boolean[] { false, false, true, false, false, false, false, false, false },
+                kemCa.getKeyUsage());
+        assertEquals(Integer.MAX_VALUE, kemCa.getBasicConstraints()); // CA:true
+    }
+
+    @Test
+    void testMlKemCannotSign() {
+        // ML-KEM key cannot self-sign.
+        Credential selfSigned = new Credential().subject("CN=joe").keyType(KeyType.ML_KEM_1024);
+        assertThrows(IllegalArgumentException.class, () -> selfSigned.getX509Certificate());
+
+        // ML-KEM key cannot sign other certificates.
+        Credential ca = new Credential().subject("CN=ca");
+        Credential kem = new Credential().subject("CN=kem").keyType(KeyType.ML_KEM_1024).issuer(ca);
+        Credential endEntity = new Credential().subject("CN=end-entity").issuer(kem);
+        assertThrows(UnsupportedOperationException.class, () -> endEntity.getX509Certificate());
+    }
+
+    @Test
+    void testMlKemPems() throws Exception {
+        Credential ca = new Credential().subject("CN=ca");
+        Credential kem = new Credential().subject("CN=kem").keyType(KeyType.ML_KEM_1024).issuer(ca);
+
+        expectPemCertificate(new BufferedReader(new StringReader(kem.getCertificateAsPem())), "CN=kem");
+        expectPemPrivateKey(new BufferedReader(new StringReader(kem.getPrivateKeyAsPem())), "ML-KEM",
+                new BouncyCastleProvider());
+    }
+
+    @Test
+    void testMlDsaPems() throws Exception {
+        Credential ca = new Credential().subject("CN=ca").keyType(KeyType.ML_DSA_87);
+        Credential server = new Credential().subject("CN=server").keyType(KeyType.ML_DSA_87).issuer(ca);
+
+        expectPemCertificate(new BufferedReader(new StringReader(server.getCertificateAsPem())), "CN=server");
+        expectPemPrivateKey(new BufferedReader(new StringReader(server.getPrivateKeyAsPem())), "ML-DSA",
+                new BouncyCastleProvider());
     }
 
     @Test
@@ -319,6 +452,34 @@ class TestCredentialJdk8 {
     }
 
     @Test
+    void testRegenerateWithChangedValues() throws Exception {
+        // Defaults are chosen again when values are changed after generate().
+        Credential cred = new Credential().subject("CN=joe");
+        cred.generate();
+        expectKey(cred.getX509Certificate(), "EC", 384);
+
+        cred.keyType(KeyType.RSA).generate();
+        expectKey(cred.getX509Certificate(), "RSA", 3072);
+
+        cred.keyType(KeyType.ML_DSA_87).generate();
+        assertEquals("ML-DSA-87", cred.getX509Certificate().getPublicKey().getAlgorithm());
+
+        // Self-signed certificate is CA by default, but certificate with issuer is not.
+        Credential ca = new Credential().subject("CN=ca");
+        Credential endEntity = new Credential().subject("CN=end-entity");
+        assertEquals(Integer.MAX_VALUE, endEntity.getX509Certificate().getBasicConstraints()); // CA:true
+        endEntity.issuer(ca).generate();
+        assertEquals(-1, endEntity.getX509Certificate().getBasicConstraints()); // CA:false
+        assertArrayEquals(new boolean[] { true, false, false, false, true, false, false, false, false },
+                endEntity.getX509Certificate().getKeyUsage());
+
+        // Default key usages follow the key type.
+        endEntity.keyType(KeyType.ML_DSA_87).generate();
+        assertArrayEquals(new boolean[] { true, false, false, false, false, false, false, false, false },
+                endEntity.getX509Certificate().getKeyUsage());
+    }
+
+    @Test
     void testSerialNumber() throws Exception {
         BigInteger serial = BigInteger.valueOf(1234);
         X509Certificate cert = new Credential().subject("CN=joe").serial(serial).getX509Certificate();
@@ -330,6 +491,18 @@ class TestCredentialJdk8 {
         assertNotEquals(BigInteger.valueOf(0), certNoExplicitSerial1.getSerialNumber());
         assertNotEquals(BigInteger.valueOf(0), certNoExplicitSerial2.getSerialNumber());
         assertNotEquals(certNoExplicitSerial1.getSerialNumber(), certNoExplicitSerial2.getSerialNumber());
+
+        // Random serial number is positive and fits in 20 octets (RFC 5280).
+        assertEquals(1, certNoExplicitSerial1.getSerialNumber().signum());
+        assertTrue(certNoExplicitSerial1.getSerialNumber().toByteArray().length <= 20);
+
+        // New serial number is used when certificate is generated again, unless set explicitly.
+        Credential cred = new Credential().subject("CN=joe");
+        BigInteger first = cred.getX509Certificate().getSerialNumber();
+        assertNotEquals(first, cred.generate().getX509Certificate().getSerialNumber());
+        cred.serial(serial).generate();
+        assertEquals(serial, cred.getX509Certificate().getSerialNumber());
+        assertEquals(serial, cred.generate().getX509Certificate().getSerialNumber());
     }
 
     @Test
@@ -403,6 +576,43 @@ class TestCredentialJdk8 {
     }
 
     @Test
+    void testSignatureAlgorithm() throws Exception {
+        // Default for RSA keys follows key strength.
+        Credential ca = new Credential().subject("CN=ca").keyType(KeyType.RSA).keySize(3072);
+        assertEquals("SHA256WITHRSA", ca.getX509Certificate().getSigAlgName());
+
+        // Explicitly set signature algorithm, e.g. CNSA 1.0 requires SHA-384 with RSA 3072.
+        ca.signatureAlgorithm("SHA384withRSA").generate();
+        assertEquals("SHA384WITHRSA", ca.getX509Certificate().getSigAlgName());
+        ca.getX509Certificate().verify(ca.getX509Certificate().getPublicKey());
+
+        Credential endEntity = new Credential().subject("CN=end-entity").issuer(ca).signatureAlgorithm("SHA512withRSA");
+        assertEquals("SHA512WITHRSA", endEntity.getX509Certificate().getSigAlgName());
+        endEntity.getX509Certificate().verify(ca.getX509Certificate().getPublicKey());
+
+        // Unknown algorithm, or algorithm that does not match the key.
+        Credential invalid1 = new Credential().subject("CN=joe").signatureAlgorithm("not-an-algorithm");
+        assertThrows(IllegalArgumentException.class, () -> invalid1.getX509Certificate());
+        Credential invalid2 = new Credential().subject("CN=joe").signatureAlgorithm("SHA384withRSA");
+        assertThrows(CertificateException.class, () -> invalid2.getX509Certificate());
+    }
+
+    @Test
+    void testDefaultRsaSignatureAlgorithm() throws Exception {
+        // Fake public keys are enough to check the choice, since generating large RSA keys is slow.
+        KeyFactory kf = KeyFactory.getInstance("RSA");
+        BigInteger e = BigInteger.valueOf(65537);
+        assertEquals("SHA256WithRSAEncryption", Credential.signatureAlgorithm(
+                kf.generatePublic(new RSAPublicKeySpec(BigInteger.ONE.shiftLeft(4095), e))));
+        assertEquals("SHA256WithRSAEncryption", Credential.signatureAlgorithm(
+                kf.generatePublic(new RSAPublicKeySpec(BigInteger.ONE.shiftLeft(7678), e))));
+        assertEquals("SHA384WithRSAEncryption", Credential.signatureAlgorithm(
+                kf.generatePublic(new RSAPublicKeySpec(BigInteger.ONE.shiftLeft(7679), e))));
+        assertEquals("SHA512WithRSAEncryption", Credential.signatureAlgorithm(
+                kf.generatePublic(new RSAPublicKeySpec(BigInteger.ONE.shiftLeft(15359), e))));
+    }
+
+    @Test
     void testCrlDistributionPointUri() throws Exception {
         X509CertificateHolder c = new X509CertificateHolder(new Credential().subject("CN=joe")
                 .crlDistributionPointUri("http://example.com/crl.pem").getCertificate().getEncoded());
@@ -463,12 +673,20 @@ class TestCredentialJdk8 {
     // Check if reader yields private key in PEM format and it is of given type.
     void expectPemPrivateKey(BufferedReader reader, String expectedKeyType)
             throws IOException, InvalidKeySpecException, NoSuchAlgorithmException {
+        expectPemPrivateKey(reader, expectedKeyType, null);
+    }
+
+    // Check if reader yields private key in PEM format and it is of given type, using given provider (or default if null).
+    void expectPemPrivateKey(BufferedReader reader, String expectedKeyType, Provider provider)
+            throws IOException, InvalidKeySpecException, NoSuchAlgorithmException {
         try (PEMParser parser = new PEMParser(reader)) {
             PemObject obj = parser.readPemObject();
             assertEquals("PRIVATE KEY", obj.getType());
             PKCS8EncodedKeySpec spec = new PKCS8EncodedKeySpec(obj.getContent());
             // Will throw if key is not right type.
-            KeyFactory.getInstance(expectedKeyType).generatePrivate(spec);
+            KeyFactory kf = (provider == null) ? KeyFactory.getInstance(expectedKeyType)
+                    : KeyFactory.getInstance(expectedKeyType, provider);
+            kf.generatePrivate(spec);
         }
     }
 }
