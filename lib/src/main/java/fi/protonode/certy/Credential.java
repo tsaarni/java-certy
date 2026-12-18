@@ -32,9 +32,9 @@ import java.security.cert.Certificate;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.security.interfaces.ECPublicKey;
+import java.security.interfaces.RSAPublicKey;
 import java.security.spec.EllipticCurve;
 import java.time.Duration;
-import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -83,7 +83,31 @@ public class Credential {
         /**
          * Ed25519 key type. Ed25519 is supported in JDK 15 and later.
          */
-        ED25519
+        ED25519,
+        /**
+         * ML-DSA-44 key type.
+         */
+        ML_DSA_44,
+        /**
+         * ML-DSA-65 key type.
+         */
+        ML_DSA_65,
+        /**
+         * ML-DSA-87 key type.
+         */
+        ML_DSA_87,
+        /**
+         * ML-KEM-512 key type. ML-KEM keys cannot sign, so the issuer must be set.
+         */
+        ML_KEM_512,
+        /**
+         * ML-KEM-768 key type. ML-KEM keys cannot sign, so the issuer must be set.
+         */
+        ML_KEM_768,
+        /**
+         * ML-KEM-1024 key type. ML-KEM keys cannot sign, so the issuer must be set.
+         */
+        ML_KEM_1024
     }
 
     /** Key usage values for {@link #keyUsages}. */
@@ -130,6 +154,10 @@ public class Credential {
         }
     }
 
+    // Bouncy Castle provider, used for ML-DSA and ML-KEM since they are not available in JDK before version 25.
+    // The provider is not registered globally, to avoid side effects on the caller's JCA configuration.
+    private static final BouncyCastleProvider BC_PROVIDER = new BouncyCastleProvider();
+
     // Attributes set by user via builder methods.
     protected X500Name subject;
     private GeneralNames subjectAltNames;
@@ -144,6 +172,7 @@ public class Credential {
     private Boolean isCa;
     protected BigInteger serial;
     private String crlDistributionPointUri;
+    private String signatureAlgorithm;
 
     // Generated attributes.
     protected KeyPair keyPair;
@@ -211,11 +240,12 @@ public class Credential {
 
     /**
      * Defines the key length in bits.
-     * Default value is 256 (EC) or 2048 (RSA) if keySize is not set.
+     * Not used for ML-DSA or ML-KEM.
+     * Default value is 384 (EC) or 3072 (RSA) if keySize is not set.
      * <p>
      * Examples:
      * For keyType EC: 256, 384, 521.
-     * For keyType RSA: 1024, 2048, 4096.
+     * For keyType RSA: 1024, 2048, 3072, 4096.
      * For keyType ED25519: 255.
      *
      * @param val Key size.
@@ -267,9 +297,11 @@ public class Credential {
      * Defines a sequence of values for x509 key usage extension.<p>
      *
      * Following defaults are used if {@code keyUsages} is not set:<p>
-     * CertSign and CRLSign are set for CA certificates.
+     * CertSign and CRLSign are set for CA certificates, except with ML-KEM key.
      * KeyEncipherment and DigitalSignature are set for end-entity certificates with RSA key.
-     * KeyEncipherment, DigitalSignature and KeyAgreement are set for end-entity certificates with EC key.
+     * DigitalSignature and KeyAgreement are set for end-entity certificates with EC key.
+     * DigitalSignature is set for end-entity certificates with Ed25519 or ML-DSA key.
+     * KeyEncipherment is set for certificates with ML-KEM key.
      *
      * @param val List of key usages.
      * @return The Credential itself.
@@ -316,7 +348,7 @@ public class Credential {
 
     /**
      * Defines serial number.
-     * Default value is current time in milliseconds.
+     * Default value is a random number. A new random number is used each time the certificate is generated.
      *
      * @param val Value for serial number.
      * @return The Credential itself.
@@ -338,6 +370,19 @@ public class Credential {
     }
 
     /**
+     * Defines the signature algorithm used by the issuer to sign the certificate.<p>
+     * Default value depends on the issuer key: the hash is chosen to be at least as strong as the key.
+     * Example: {@code "SHA384withRSA"}.
+     *
+     * @param val Signature algorithm name.
+     * @return The Credential itself.
+     */
+    public Credential signatureAlgorithm(String val) {
+        this.signatureAlgorithm = val;
+        return this;
+    }
+
+    /**
      * (Re)generate certificate and private key with currently set values.
      *
      * @return The Credential itself.
@@ -352,9 +397,20 @@ public class Credential {
                 issuer.ensureGenerated();
             }
 
-            setDefaults();
+            // Use values set by the user, or defaults for values that are not set.
+            // Defaults are not stored, so they are chosen again if values are changed and generate() is called again.
+            KeyType effectiveKeyType = (keyType != null) ? keyType : KeyType.EC;
+            if (issuer == null && isMlKem(effectiveKeyType)) {
+                throw new IllegalArgumentException("issuer must be set: ML-KEM key cannot be used to self-sign");
+            }
+            int effectiveKeySize = (keySize != 0) ? keySize : defaultKeySize(effectiveKeyType);
+            boolean effectiveIsCa = (isCa != null) ? isCa : (issuer == null);
+            List<KeyUsage> effectiveKeyUsages = !keyUsages.isEmpty() ? keyUsages
+                    : defaultKeyUsages(effectiveKeyType, effectiveIsCa);
+            BigInteger effectiveSerial = (serial != null) ? serial : randomSerial();
+            Duration effectiveExpires = (expires != null) ? expires : Duration.of(365, ChronoUnit.DAYS);
 
-            keyPair = newKeyPair(keyType, keySize);
+            keyPair = newKeyPair(effectiveKeyType, effectiveKeySize);
 
             // Calculate the validity dates according to given values and current time.
             Date effectiveNotBefore;
@@ -368,7 +424,7 @@ public class Credential {
             if (notAfter != null) {
                 effectiveNotAfter = notAfter;
             } else {
-                effectiveNotAfter = Date.from(effectiveNotBefore.toInstant().plus(expires));
+                effectiveNotAfter = Date.from(effectiveNotBefore.toInstant().plus(effectiveExpires));
             }
 
             // In theory subject could be empty but did not find a way to allow empty X500Name in Bouncy Castle.
@@ -381,17 +437,15 @@ public class Credential {
 
             if (issuer == null) {
                 effectiveIssuer = subject;
-                    signer = new JcaContentSignerBuilder(signatureAlgorithm(keyPair.getPublic()))
-                            .build(keyPair.getPrivate());
+                signer = contentSigner(keyPair, signatureAlgorithm);
             } else {
                 effectiveIssuer = issuer.subject;
-                signer = new JcaContentSignerBuilder(signatureAlgorithm(issuer.keyPair.getPublic()))
-                        .build(issuer.keyPair.getPrivate());
+                signer = contentSigner(issuer.keyPair, signatureAlgorithm);
             }
 
             JcaX509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(
                     effectiveIssuer,
-                    serial,
+                    effectiveSerial,
                     effectiveNotBefore,
                     effectiveNotAfter,
                     subject,
@@ -399,13 +453,13 @@ public class Credential {
 
             JcaX509ExtensionUtils utils = new JcaX509ExtensionUtils();
             PublicKey akiKey = (issuer != null) ? issuer.keyPair.getPublic() : keyPair.getPublic();
-            builder.addExtension(Extension.basicConstraints, true, new BasicConstraints(isCa))
+            builder.addExtension(Extension.basicConstraints, true, new BasicConstraints(effectiveIsCa))
                     .addExtension(Extension.subjectKeyIdentifier, false,
                             utils.createSubjectKeyIdentifier(keyPair.getPublic()))
                     .addExtension(Extension.authorityKeyIdentifier, false,
                             utils.createAuthorityKeyIdentifier(akiKey))
                     .addExtension(Extension.keyUsage, true, new org.bouncycastle.asn1.x509.KeyUsage(
-                            keyUsages.stream().collect(Collectors.summingInt(KeyUsage::getValue))));
+                            effectiveKeyUsages.stream().collect(Collectors.summingInt(KeyUsage::getValue))));
 
             if (subjectAltNames != null) {
                 // If subject could be null, subjectAltName would be set critical.
@@ -425,7 +479,7 @@ public class Credential {
                         new DistributionPoint[] { new DistributionPoint(dp, null, null) }));
             }
 
-            certificate = new JcaX509CertificateConverter().setProvider(new BouncyCastleProvider())
+            certificate = new JcaX509CertificateConverter().setProvider(BC_PROVIDER)
                     .getCertificate(builder.build(signer));
         } catch (CertIOException | OperatorCreationException e) {
             throw new CertificateException(e.toString());
@@ -617,50 +671,55 @@ public class Credential {
         }
     }
 
-    // Fill in defaults for attributes that caller has not set.
-    private void setDefaults() {
-        if (keyType == null) {
-            keyType = KeyType.EC;
-        }
+    // Returns random positive serial number with 128 bits of randomness.
+    private static BigInteger randomSerial() {
+        return new BigInteger(128, new SecureRandom()).add(BigInteger.ONE);
+    }
 
-        if (keySize == 0) {
-            if (keyType == KeyType.EC) {
-                keySize = 256;
-            } else if (keyType == KeyType.RSA) {
-                keySize = 2048;
-            } else if (keyType == KeyType.ED25519) {
-                keySize = 255;
-            }
+    // Returns default key size for given key type.
+    private static int defaultKeySize(KeyType keyType) {
+        switch (keyType) {
+            case EC:
+                return 384;
+            case RSA:
+                return 3072;
+            case ED25519:
+                return 255;
+            default:
+                return 0; // Key size is not used.
         }
+    }
 
-        if (expires == null && notAfter == null) {
-            expires = Duration.of(365, ChronoUnit.DAYS);
-        }
-
-        if (isCa == null) {
-            boolean noExplicitIssuer = (issuer == null);
-            isCa = noExplicitIssuer;
-        }
-
-        if (keyUsages.isEmpty()) {
-            if (Boolean.TRUE.equals(isCa)) {
-                keyUsages = Arrays.asList(KeyUsage.KEY_CERT_SIGN, KeyUsage.CRL_SIGN);
-            } else if (keyType == KeyType.EC) {
-                // https://github.com/openjdk/jdk/blob/0530f4e517be5d5b3ff10be8a0764e564f068c06/src/java.base/share/classes/sun/security/ssl/X509KeyManagerImpl.java#L604-L618
-                keyUsages = Arrays.asList(KeyUsage.KEY_ENCIPHERMENT, KeyUsage.DIGITAL_SIGNATURE,
-                        KeyUsage.KEY_AGREEMENT);
-            } else {
-                keyUsages = Arrays.asList(KeyUsage.KEY_ENCIPHERMENT, KeyUsage.DIGITAL_SIGNATURE);
-            }
-        }
-
-        if (serial == null) {
-           serial = BigInteger.valueOf(Instant.now().toEpochMilli()); // Current time in milliseconds.
+    // Returns default key usages for given key type.
+    private static List<KeyUsage> defaultKeyUsages(KeyType keyType, boolean isCa) {
+        if (isMlKem(keyType)) {
+            // ML-KEM is a key encapsulation algorithm.
+            return Arrays.asList(KeyUsage.KEY_ENCIPHERMENT);
+        } else if (isCa) {
+            return Arrays.asList(KeyUsage.KEY_CERT_SIGN, KeyUsage.CRL_SIGN);
+        } else if (keyType == KeyType.EC) {
+            // JDK prefers EC server certificates with KeyAgreement:
+            // https://github.com/openjdk/jdk/blob/0530f4e517be5d5b3ff10be8a0764e564f068c06/src/java.base/share/classes/sun/security/ssl/X509KeyManagerImpl.java#L604-L618
+            return Arrays.asList(KeyUsage.DIGITAL_SIGNATURE, KeyUsage.KEY_AGREEMENT);
+        } else if (keyType == KeyType.ED25519 || isMlDsa(keyType)) {
+            // Ed25519 and ML-DSA are signature-only algorithms.
+            return Arrays.asList(KeyUsage.DIGITAL_SIGNATURE);
+        } else {
+            return Arrays.asList(KeyUsage.KEY_ENCIPHERMENT, KeyUsage.DIGITAL_SIGNATURE);
         }
     }
 
     // Returns new key pair.
     private static KeyPair newKeyPair(KeyType keyType, int keySize) throws NoSuchAlgorithmException {
+        if (isMlDsa(keyType) || isMlKem(keyType)) {
+            // The parameter set is selected by the algorithm name, e.g. "ML-DSA-87" or "ML-KEM-1024".
+            String algorithm = keyType.name().replace('_', '-');
+            if (keySize != 0) {
+                throw new IllegalArgumentException("key size is not used for " + algorithm);
+            }
+            return KeyPairGenerator.getInstance(algorithm, BC_PROVIDER).generateKeyPair();
+        }
+
         KeyPairGenerator keyGen;
         keyGen = KeyPairGenerator.getInstance(keyType.name());
         SecureRandom prng = new SecureRandom();
@@ -685,11 +744,57 @@ public class Credential {
                         throw new IllegalArgumentException("unknown elliptic curve: " + curve);
                 }
             case "RSA":
+                // Use hash that is at least as strong as the key (NIST SP 800-57).
+                int bits = ((RSAPublicKey) pub).getModulus().bitLength();
+                if (bits >= 15360) {
+                    return "SHA512WithRSAEncryption";
+                } else if (bits >= 7680) {
+                    return "SHA384WithRSAEncryption";
+                }
                 return "SHA256WithRSAEncryption";
             case "EdDSA":
                 return "Ed25519";
+            case "ML-DSA-44":
+            case "ML-DSA-65":
+            case "ML-DSA-87":
+                return pub.getAlgorithm();
             default:
                 throw new UnsupportedOperationException("unsupported private key algorithm: " + pub.getAlgorithm());
+        }
+    }
+
+    // Returns content signer for signing certificates and CRLs with given key pair.
+    // If algorithm is null, the preferred signature algorithm for the key is used.
+    static ContentSigner contentSigner(KeyPair signingKeyPair, String algorithm) throws OperatorCreationException {
+        if (algorithm == null) {
+            algorithm = signatureAlgorithm(signingKeyPair.getPublic());
+        }
+        JcaContentSignerBuilder builder = new JcaContentSignerBuilder(algorithm);
+        if (isMlDsa(signingKeyPair.getPublic())) {
+            builder.setProvider(BC_PROVIDER);
+        }
+        return builder.build(signingKeyPair.getPrivate());
+    }
+
+    // Returns true if key type is ML-DSA.
+    private static boolean isMlDsa(KeyType keyType) {
+        return keyType == KeyType.ML_DSA_44 || keyType == KeyType.ML_DSA_65 || keyType == KeyType.ML_DSA_87;
+    }
+
+    // Returns true if key type is ML-KEM.
+    private static boolean isMlKem(KeyType keyType) {
+        return keyType == KeyType.ML_KEM_512 || keyType == KeyType.ML_KEM_768 || keyType == KeyType.ML_KEM_1024;
+    }
+
+    // Returns true if public key is ML-DSA.
+    private static boolean isMlDsa(PublicKey pub) {
+        switch (pub.getAlgorithm()) {
+            case "ML-DSA-44":
+            case "ML-DSA-65":
+            case "ML-DSA-87":
+                return true;
+            default:
+                return false;
         }
     }
 

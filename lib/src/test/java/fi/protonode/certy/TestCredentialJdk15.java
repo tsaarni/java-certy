@@ -15,6 +15,7 @@
  */
 package fi.protonode.certy;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -39,6 +40,16 @@ class TestCredentialJdk15 {
         assertNotNull(cert);
         EdECPublicKey key = (EdECPublicKey) cert.getPublicKey();
         assertEquals("Ed25519", key.getAlgorithm());
+    }
+
+    @Test
+    void testEd25519DefaultKeyUsage() throws Exception {
+        Credential ca = new Credential().subject("CN=ca").keyType(KeyType.ED25519);
+        Credential endEntity = new Credential().subject("CN=end-entity").keyType(KeyType.ED25519).issuer(ca);
+        assertArrayEquals(new boolean[] { false, false, false, false, false, true, true, false, false },
+                ca.getX509Certificate().getKeyUsage());
+        assertArrayEquals(new boolean[] { true, false, false, false, false, false, false, false, false },
+                endEntity.getX509Certificate().getKeyUsage()); // DigitalSignature only.
     }
 
     @Test
